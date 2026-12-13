@@ -1,0 +1,213 @@
+<!-- LOGIN / REGISTER SCREEN -->
+@if (!api.currentUser()) {
+  <div class="auth-wrapper">
+    <div class="auth-card">
+      <h1>RepairFlow</h1>
+      <p class="subtitle">IT & Equipment Repair Workflow Portal</p>
+
+      <div class="tab-row">
+        <button [class.active]="authMode() === 'login'" (click)="authMode.set('login')">Sign In</button>
+        <button [class.active]="authMode() === 'register'" (click)="authMode.set('register')">Register</button>
+      </div>
+
+      <form (ngSubmit)="handleAuth()" class="stack">
+        @if (authMode() === 'register') {
+          <input type="text" [(ngModel)]="fullName" name="fullName" placeholder="Full Name" required />
+          <input type="text" [(ngModel)]="phone" name="phone" placeholder="Phone (+256...)" />
+          <select [(ngModel)]="role" name="role">
+            <option value="client">Client (Submit & Track Repairs)</option>
+            <option value="technician">Technician (Diagnose & Repair)</option>
+            <option value="admin">Admin (Shop Manager)</option>
+          </select>
+        }
+
+        <input type="email" [(ngModel)]="email" name="email" placeholder="Email Address" required />
+        <input type="password" [(ngModel)]="password" name="password" placeholder="Password (min 6 chars)" required />
+
+        @if (authError()) {
+          <p class="alert">{{ authError() }}</p>
+        }
+
+        <button type="submit" class="btn-primary">
+          {{ authMode() === 'login' ? 'Sign In' : 'Create Account' }}
+        </button>
+      </form>
+    </div>
+  </div>
+} @else {
+  <!-- MAIN WORKFLOW PORTAL -->
+  <header class="topbar">
+    <div>
+      <strong>RepairFlow</strong>
+      <span class="role-badge">{{ api.currentUser()?.role | uppercase }}</span>
+    </div>
+    <div class="topbar-right">
+      <span>{{ api.currentUser()?.full_name }}</span>
+      <button class="btn-outline" (click)="logout()">Logout</button>
+    </div>
+  </header>
+
+  @if (bannerMessage()) {
+    <div class="toast">{{ bannerMessage() }}</div>
+  }
+
+  <main class="container">
+    <!-- KPI CARDS -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span>Total Tickets</span>
+        <strong>{{ stats().total }}</strong>
+      </div>
+      <div class="kpi-card">
+        <span>Active in Workshop</span>
+        <strong>{{ stats().active }}</strong>
+      </div>
+      <div class="kpi-card">
+        <span>Ready for Pickup</span>
+        <strong>{{ stats().repaired }}</strong>
+      </div>
+      <div class="kpi-card">
+        <span>Collected (UGX)</span>
+        <strong>{{ stats().revenue | number }}</strong>
+      </div>
+    </section>
+
+    <!-- TOOLBAR -->
+    <div class="toolbar">
+      <div class="filter-group">
+        <label>Filter Status:</label>
+        <select [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); loadDashboardData()">
+          <option value="">All Jobs</option>
+          <option value="received">Received</option>
+          <option value="diagnosing">Diagnosing</option>
+          <option value="awaiting_parts">Awaiting Parts</option>
+          <option value="repaired">Repaired</option>
+          <option value="delivered">Delivered</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+
+      @if (api.currentUser()?.role !== 'technician') {
+        <button class="btn-primary" (click)="showNewTicketForm.set(!showNewTicketForm())">
+          {{ showNewTicketForm() ? 'Close Form' : '+ New Repair Ticket' }}
+        </button>
+      }
+    </div>
+
+    <!-- NEW TICKET FORM -->
+    @if (showNewTicketForm()) {
+      <form (ngSubmit)="submitNewJob()" class="card form-grid">
+        <h3>Intake New Device</h3>
+        <input type="text" [(ngModel)]="newDevice" name="newDevice" placeholder="Device (e.g. HP EliteBook 840)" required />
+        <input type="text" [(ngModel)]="newSerial" name="newSerial" placeholder="Serial Number (optional)" />
+        <textarea [(ngModel)]="newIssue" name="newIssue" placeholder="Describe the fault..." required></textarea>
+
+        @if (api.currentUser()?.role === 'admin') {
+          <select [(ngModel)]="newClientId" name="newClientId">
+            <option [ngValue]="undefined">-- Select Client (or defaults to you) --</option>
+            @for (c of clients(); track c.id) {
+              <option [value]="c.id">{{ c.full_name }} ({{ c.email }})</option>
+            }
+          </select>
+        }
+
+        <div class="row-2">
+          <label>Est. Cost (UGX) <input type="number" [(ngModel)]="newEstCost" name="newEstCost" /></label>
+          <label>Deposit Paid (UGX) <input type="number" [(ngModel)]="newDeposit" name="newDeposit" /></label>
+        </div>
+
+        <button type="submit" class="btn-primary">Submit Ticket</button>
+      </form>
+    }
+
+    <!-- WORKSPACE SPLIT: JOB LIST + AUDIT & ACTION PANEL -->
+    <div class="workspace">
+      <div class="job-list">
+        @for (job of jobs(); track job.id) {
+          <div
+            class="job-card"
+            [class.selected]="selectedJob()?.id === job.id"
+            (click)="openJobDetails(job)"
+          >
+            <div class="job-header">
+              <strong>{{ job.ticket_code }} · {{ job.device_name }}</strong>
+              <span class="status-pill" [attr.data-status]="job.status">{{ job.status }}</span>
+            </div>
+            <p class="issue-text">{{ job.issue_description }}</p>
+            <div class="job-meta">
+              <span>Est: UGX {{ job.estimated_cost_ugx | number }}</span>
+              <span>Paid: UGX {{ job.deposit_paid_ugx | number }}</span>
+              <span>Bal: UGX {{ (job.estimated_cost_ugx - job.deposit_paid_ugx) | number }}</span>
+            </div>
+          </div>
+        } @empty {
+          <div class="card empty">No repair tickets found for this view.</div>
+        }
+      </div>
+
+      <!-- RIGHT PANEL: DETAILS, WORKFLOW ACTIONS & AUDIT TRAIL -->
+      @if (selectedJob(); as job) {
+        <aside class="detail-panel card">
+          <h2>{{ job.ticket_code }} — {{ job.device_name }}</h2>
+          <p class="muted">Serial: {{ job.serial_number || 'N/A' }} · Current: <strong>{{ job.status }}</strong></p>
+          <p>{{ job.issue_description }}</p>
+
+          <!-- ADMIN: ASSIGN TECHNICIAN -->
+          @if (api.currentUser()?.role === 'admin' && job.status !== 'delivered' && job.status !== 'cancelled') {
+            <div class="action-box">
+              <h4>Assign Technician</h4>
+              <select [(ngModel)]="assignTechId" name="assignTechId">
+                <option [ngValue]="undefined">-- Choose Technician --</option>
+                @for (t of technicians(); track t.id) {
+                  <option [value]="t.id">{{ t.full_name }}</option>
+                }
+              </select>
+              <input type="text" [(ngModel)]="assignNote" placeholder="Assignment instruction..." />
+              <button class="btn-secondary" (click)="submitAssignment()">Assign & Start Diagnosis</button>
+            </div>
+          }
+
+          <!-- ADMIN & TECHNICIAN: UPDATE STATUS -->
+          @if ((api.currentUser()?.role === 'admin' || api.currentUser()?.role === 'technician') && job.status !== 'delivered' && job.status !== 'cancelled') {
+            <div class="action-box">
+              <h4>Update Workflow Status</h4>
+              <select [(ngModel)]="nextStatus">
+                <option value="diagnosing">Diagnosing</option>
+                <option value="awaiting_parts">Awaiting Parts</option>
+                <option value="repaired">Repaired (Ready for Pickup)</option>
+                @if (api.currentUser()?.role === 'admin') {
+                  <option value="delivered">Delivered (Closed)</option>
+                  <option value="cancelled">Cancelled</option>
+                }
+              </select>
+
+              @if (api.currentUser()?.role === 'admin') {
+                <div class="row-2">
+                  <label>Est. Cost (UGX) <input type="number" [(ngModel)]="updatedEstCost" /></label>
+                  <label>Paid (UGX) <input type="number" [(ngModel)]="updatedDeposit" /></label>
+                </div>
+              }
+
+              <input type="text" [(ngModel)]="statusNote" placeholder="Work note (required for audit log)..." />
+              <button class="btn-primary" (click)="submitStatusUpdate()">Save Status Update</button>
+            </div>
+          }
+
+          <!-- AUDIT TRAIL TIMELINE -->
+          <h4>Audit Trail ({{ job.logs.length }})</h4>
+          <ul class="timeline">
+            @for (log of job.logs; track log.id) {
+              <li>
+                <div class="log-top">
+                  <strong>{{ log.new_status | uppercase }}</strong>
+                  <span>{{ log.created_at | date: 'short' }}</span>
+                </div>
+                <p>{{ log.note }}</p>
+              </li>
+            }
+          </ul>
+        </aside>
+      }
+    </div>
+  </main>
+}
