@@ -47,10 +47,19 @@ export class RepairflowService {
     return this.http.get<User[]>(`${this.API}/auth/users`, { params });
   }
 
-  getJobs(statusFilter?: JobStatus) {
-    const params = statusFilter ? new HttpParams().set('status_filter', statusFilter) : undefined;
+  getJobs(statusFilter?: JobStatus, search?: string) {
+    let params = new HttpParams();
+    if (statusFilter) params = params.set('status_filter', statusFilter);
+    if (search && search.trim()) params = params.set('search', search.trim());
     return this.http.get<JobTicket[]>(`${this.API}/jobs`, { params });
   }
+
+  downloadReceiptPdf(jobId: number) {
+    return this.http.get(`${this.API}/jobs/${jobId}/receipt.pdf`, {
+      responseType: 'blob',
+    });
+  }
+
 
   createJob(payload: {
     device_name: string;

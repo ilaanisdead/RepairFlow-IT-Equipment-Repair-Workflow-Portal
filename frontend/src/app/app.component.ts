@@ -30,6 +30,7 @@ export class AppComponent implements OnInit {
   selectedJob = signal<JobTicket | null>(null);
   statusFilter = signal<JobStatus | ''>('');
   bannerMessage = signal('');
+  searchQuery = signal('');
 
   // New Ticket form
   showNewTicketForm = signal(false);
@@ -99,7 +100,7 @@ export class AppComponent implements OnInit {
 
   loadDashboardData() {
     const filter = this.statusFilter() || undefined;
-    this.api.getJobs(filter).subscribe({
+    this.api.getJobs(filter, this.searchQuery()).subscribe({
       next: (data) => {
         this.jobs.set(data);
         const currentSelected = this.selectedJob();
@@ -182,6 +183,20 @@ export class AppComponent implements OnInit {
         },
         error: (err) => this.flash(err.error?.detail || 'Status update blocked'),
       });
+  }
+  
+  downloadPdf(job: JobTicket) {
+    this.api.downloadReceiptPdf(job.id).subscribe({
+      next: (blob) => {
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${job.ticket_code}-receipt.pdf`;
+        link.click();
+        window.URL.revokeObjectURL(url);
+      },
+      error: () => this.flash('Could not download PDF receipt'),
+    });
   }
 
   flash(msg: string) {

@@ -85,6 +85,13 @@
           <option value="delivered">Delivered</option>
           <option value="cancelled">Cancelled</option>
         </select>
+        <input
+          type="text"
+          placeholder="Search ticket, device, serial..."
+          [ngModel]="searchQuery()"
+          (ngModelChange)="searchQuery.set($event); loadDashboardData()"
+        />
+
       </div>
 
       @if (api.currentUser()?.role !== 'technician') {
@@ -149,6 +156,7 @@
       @if (selectedJob(); as job) {
         <aside class="detail-panel card">
           <h2>{{ job.ticket_code }} — {{ job.device_name }}</h2>
+          <button class="btn-secondary" (click)="downloadPdf(job)">Download PDF Receipt</button>
           <p class="muted">Serial: {{ job.serial_number || 'N/A' }} · Current: <strong>{{ job.status }}</strong></p>
           <p>{{ job.issue_description }}</p>
 

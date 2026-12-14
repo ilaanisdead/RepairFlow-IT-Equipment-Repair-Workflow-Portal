@@ -138,3 +138,43 @@ def test_client_cannot_see_other_clients_jobs():
     get_b = client.get(f"/jobs/{job_id}", headers={"Authorization": f"Bearer {client_b_token}"})
     assert get_b.status_code == 403
 
+def test_search_pagination_and_pdf_receipt_download():
+    _, client_a_token = _register_and_login("owner1@shop.ug", "secret123", "Owner One", "client")
+    _, client_b_token = _register_and_login("owner2@shop.ug", "secret123", "Owner Two", "client")
+
+    job_1 = client.post(
+        "/jobs",
+        json={"device_name": "Lenovo ThinkPad T480", "issue_description": "Broken hinge", "estimated_cost_ugx": 120000},
+        headers={"Authorization": f"Bearer {client_a_token}"},
+    ).json()
+
+    client.post(
+        "/jobs",
+        json={"device_name": "Epson L3150 Printer", "issue_description": "Paper jam sensor"},
+        headers={"Authorization": f"Bearer {client_a_token}"},
+    )
+
+    # Search for "ThinkPad" with limit=1
+    search_res = client.get(
+        "/jobs?search=ThinkPad&skip=0&limit=1",
+        headers={"Authorization": f"Bearer {client_a_token}"},
+    )
+    assert search_res.status_code == 200
+    assert len(search_res.json()) == 1
+    assert search_res.json()[0]["device_name"] == "Lenovo ThinkPad T480"
+
+    # Authorized PDF receipt download returns valid PDF bytes
+    pdf_res = client.get(
+        f"/jobs/{job_1['id']}/receipt.pdf",
+        headers={"Authorization": f"Bearer {client_a_token}"},
+    )
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"] == "application/pdf"
+    assert pdf_res.content.startswith(b"%PDF")
+
+    # Unauthorized client gets 403 on PDF receipt
+    forbidden_pdf = client.get(
+        f"/jobs/{job_1['id']}/receipt.pdf",
+        headers={"Authorization": f"Bearer {client_b_token}"},
+    )
+    assert forbidden_pdf.status_code == 403

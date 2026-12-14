@@ -1,19 +1,39 @@
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db
 from app.models import JobLog, JobStatus, JobTicket, User, UserRole
+from app.pdf_receipt import generate_job_receipt_pdf
 from app.schemas import JobAssign, JobCreate, JobOut, JobStatusUpdate
 
 router = APIRouter(prefix="/jobs", tags=["Repair Jobs"])
 
 TERMINAL_STATUSES = {JobStatus.DELIVERED, JobStatus.CANCELLED}
 
+# In-Memory PDF Generation (reportlab + StreamingResponse)
+# Instead of saving temporary .pdf files onto your server's hard drive 
+# (which wastes disk space and causes cleanup headaches), generate_job_receipt_pdf() 
+# draws the receipt directly into RAM (BytesIO) and streams those raw PDF bytes straight to the browser 
+# with Content-Type: application/pdf.
+# It enforces the exact same RBAC rules as GET /jobs/{id}, so nobody can download another customer's 
+# receipt.
+
+class PaginationParams:
+    def __init__(
+        self,
+        search: str | None = Query(default=None, description="Search ticket code, device, or serial"),
+        skip: int = Query(default=0, ge=0),
+        limit: int = Query(default=20, ge=1, le=100),
+    ):
+        self.search = search
+        self.skip = skip
+        self.limit = limit
 
 def _generate_ticket_code() -> str:
     return f"JOB-{uuid.uuid4().hex[:6].upper()}"
-
 
 @router.post("", response_model=JobOut, status_code=status.HTTP_201_CREATED)
 def create_job(
@@ -42,7 +62,7 @@ def create_job(
         client_id=target_client_id,
     )
     db.add(job)
-    db.flush()  # Obtain job.id before creating initial log
+    db.flush()
 
     initial_log = JobLog(
         job_id=job.id,
@@ -56,10 +76,10 @@ def create_job(
     db.refresh(job)
     return job
 
-
 @router.get("", response_model=list[JobOut])
 def list_jobs(
     status_filter: JobStatus | None = None,
+    pagination: PaginationParams = Depends(),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -73,8 +93,22 @@ def list_jobs(
     if status_filter:
         query = query.filter(JobTicket.status == status_filter)
 
-    return query.order_by(JobTicket.created_at.desc()).all()
+    if pagination.search:
+        term = f"%{pagination.search.strip()}%"
+        query = query.filter(
+            or_(
+                JobTicket.ticket_code.ilike(term),
+                JobTicket.device_name.ilike(term),
+                JobTicket.serial_number.ilike(term),
+            )
+        )
 
+    return (
+        query.order_by(JobTicket.created_at.desc())
+        .offset(pagination.skip)
+        .limit(pagination.limit)
+        .all()
+    )
 
 @router.get("/{job_id}", response_model=JobOut)
 def get_job(
@@ -98,6 +132,24 @@ def get_job(
 
     return job
 
+@router.get("/{job_id}/receipt.pdf")
+def download_job_receipt(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    job = db.query(JobTicket).filter(JobTicket.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job ticket not found")
+
+    if current_user.role == UserRole.CLIENT and job.client_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to access this receipt")
+    if current_user.role == UserRole.TECHNICIAN and job.technician_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Receipt restricted to assigned technician")
+
+    pdf_buffer = generate_job_receipt_pdf(job)
+    headers = {"Content-Disposition": f'attachment; filename="{job.ticket_code}-receipt.pdf"'}
+    return StreamingResponse(pdf_buffer, media_type="application/pdf", headers=headers)
 
 @router.patch("/{job_id}/assign", response_model=JobOut)
 def assign_technician(
@@ -136,7 +188,6 @@ def assign_technician(
     db.commit()
     db.refresh(job)
     return job
-
 
 @router.patch("/{job_id}/status", response_model=JobOut)
 def update_job_status(
@@ -180,4 +231,3 @@ def update_job_status(
     db.commit()
     db.refresh(job)
     return job
-
